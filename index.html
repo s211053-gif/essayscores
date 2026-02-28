@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<title>作文AI評分系統（專家版）</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf"></script>
+<script src="https://cdn.jsdelivr.net/npm/html2canvas"></script>
+
+<style>
+body{font-family:Arial;margin:20px;}
+.hidden{display:none;}
+.container{display:flex;gap:20px;}
+#items{width:320px;}
+canvas{max-width:400px;}
+.sliderBox{margin:8px 0;font-size:18px;}
+.big{font-size:20px;font-weight:bold;}
+.card{border:1px solid #aaa;padding:8px;margin:5px;}
+</style>
+</head>
+
+<body>
+<h2>✍️ 作文AI專家評分系統</h2>
+
+<!-- 模式 -->
+模式：
+<select id="mode">
+<option value="teacher">教師模式</option>
+<option value="student">學生模式</option>
+</select>
+
+語言：
+<select id="lang">
+<option value="zh">中文</option>
+<option value="en">English</option>
+</select>
+
+年段：
+<select id="grade">
+<option>國中</option>
+<option>高中</option>
+</select>
+
+<br><br>
+
+<div id="teacherControls">
+學生姓名：<input id="studentName">
+題目：<input id="essayTitle">
+<button onclick="saveData()">儲存資料</button>
+<button onclick="exportExcel()">匯出Excel</button>
+<button onclick="exportPDF()">匯出PDF</button>
+<button onclick="exportMultiPDF()">多學生8人PDF</button>
+<button onclick="exportLinePDF()">匯出折線圖PDF</button>
+</div>
+
+<br>
+
+<div class="container">
+<div id="items"></div>
+<canvas id="radarChart"></canvas>
+</div>
+
+<h3>AI評語</h3>
+<div id="comment"></div>
+<h3>建議</h3>
+<div id="suggest"></div>
+
+<h3 id="lineTitle">歷次成績折線圖</h3>
+<canvas id="lineChart"></canvas>
+
+<h3>OCR辨識</h3>
+<input type="file" id="imgInput">
+
+<script>
+let items=["內容","結構","文采","錯字"];
+let scores=[5,5,5,5];
+let historyData=[];
+let allStudents=[];
+
+function renderItems(){
+ const box=document.getElementById("items");
+ box.innerHTML="";
+ items.forEach((item,i)=>{
+  box.innerHTML+=`
+  <div class="sliderBox">
+   <span class="big">${item}</span><br>
+   <input type="range" min="0" max="10" step="1" value="${scores[i]}"
+    oninput="updateScore(${i},this.value)">
+   <span id="val${i}">${scores[i]}</span>
+  </div>`;
+ });
+ drawRadar();
+}
+
+function updateScore(i,val){
+ scores[i]=parseInt(val);
+ document.getElementById("val"+i).innerText=val;
+ drawRadar();
+ aiComment();
+}
+
+let radarChart;
+function drawRadar(){
+ if(radarChart) radarChart.destroy();
+ radarChart=new Chart(document.getElementById("radarChart"),{
+  type:"radar",
+  data:{labels:items,
+   datasets:[{data:scores}]},
+  options:{scales:{r:{min:0,max:10,ticks:{stepSize:1}}}}
+ });
+}
+
+function aiComment(){
+ let grade=document.getElementById("grade").value;
+ let lang=document.getElementById("lang").value;
+ let avg=scores.reduce((a,b)=>a+b)/scores.length;
+
+ let comment="",suggest="";
+ if(lang=="zh"){
+  comment=avg>=8?"內容成熟，結構嚴謹，展現高層次寫作能力":
+          avg>=5?"基本表達清楚，仍可深化內容與修辭":
+                  "內容薄弱，需加強組織與詞彙";
+  suggest="建議針對低分項目進行強化練習。";
+ }else{
+  comment=avg>=8?"Excellent composition with mature structure and expression":
+          avg>=5?"Clear but needs deeper content and richer language":
+                  "Weak composition requiring stronger organization";
+  suggest="Focus on improving lower scoring aspects.";
+ }
+ document.getElementById("comment").innerText=comment;
+ document.getElementById("suggest").innerText=suggest;
+}
+
+function saveData(){
+ const name=document.getElementById("studentName").value;
+ const title=document.getElementById("essayTitle").value;
+ const data={name,title,scores:[...scores]};
+ historyData.push(data);
+ allStudents.push(data);
+ drawLineChart();
+}
+
+let lineChart;
+function drawLineChart(){
+ if(lineChart) lineChart.destroy();
+ const labels=historyData.map((d,i)=>"第"+(i+1)+"次");
+ const avg=historyData.map(d=>d.scores.reduce((a,b)=>a+b)/d.scores.length);
+
+ lineChart=new Chart(document.getElementById("lineChart"),{
+  type:"line",
+  data:{labels:labels,datasets:[{data:avg}]}
+ });
+}
+
+function exportExcel(){
+ let ws=XLSX.utils.json_to_sheet(historyData);
+ let wb=XLSX.utils.book_new();
+ XLSX.utils.book_append_sheet(wb,ws,"data");
+ XLSX.writeFile(wb,"成績.xlsx");
+}
+
+async function exportPDF(){
+ const canvas=await html2canvas(document.body);
+ const img=canvas.toDataURL("image/png");
+ const pdf=new jspdf.jsPDF();
+ pdf.addImage(img,"PNG",0,0,210,295);
+ pdf.save("單一學生.pdf");
+}
+
+async function exportMultiPDF(){
+ const pdf=new jspdf.jsPDF();
+ for(let i=0;i<allStudents.length;i++){
+  if(i%8==0 && i!=0) pdf.addPage();
+  let x=(i%2)*100+10;
+  let y=Math.floor((i%8)/2)*35+10;
+  const s=allStudents[i];
+  pdf.text(`姓名:${s.name}`,x,y);
+  pdf.text(`分數:${s.scores.join(",")}`,x,y+5);
+  pdf.text(`評語: ${document.getElementById("comment").innerText}`,x,y+10,{maxWidth:80});
+ }
+ pdf.save("多學生8人排版.pdf");
+}
+
+async function exportLinePDF(){
+ const canvas=await html2canvas(document.getElementById("lineChart"));
+ const img=canvas.toDataURL("image/png");
+ const pdf=new jspdf.jsPDF();
+ pdf.addImage(img,"PNG",10,10,180,120);
+ pdf.save("折線圖.pdf");
+}
+
+document.getElementById("mode").onchange=()=>{
+ let m=document.getElementById("mode").value;
+ document.getElementById("teacherControls").classList.toggle("hidden",m=="student");
+ document.getElementById("lineChart").classList.toggle("hidden",m=="student");
+ document.getElementById("lineTitle").classList.toggle("hidden",m=="student");
+};
+
+document.getElementById("imgInput").onchange=async(e)=>{
+ const file=e.target.files[0];
+ const result=await Tesseract.recognize(file,'chi_tra+eng');
+ alert("辨識文字:\n"+result.data.text);
+};
+
+renderItems();
+aiComment();
+</script>
+</body>
+</html>
